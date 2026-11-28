@@ -1,0 +1,14 @@
+cat << 'EOF' > "$(git rev-parse --show-toplevel)/.gitignore"
+DevOps/study/
+Local-Secrets/
+local/
+*.local.*
+.env
+.env.*
+!.env.example
+*secret*
+*credential*
+*password*
+*private_key*
+*.pem
+*.key
