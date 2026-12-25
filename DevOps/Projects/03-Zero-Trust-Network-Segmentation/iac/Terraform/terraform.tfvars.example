@@ -1,0 +1,9 @@
+# Copy this file to terraform.tfvars and populate your real local values.
+# Ensure *.tfvars and *.tfstate are listed in your root .gitignore!
+
+proxmox_endpoint  = "https://<PROXMOX_MGMT_IP>:8006/"
+proxmox_api_token = "terraform@pve!iac-token=<REDACTED_API_SECRET>"
+proxmox_node      = "pve-p520"
+template_vm_id    = 9000
+storage_pool      = "local-lvm"
+ssh_public_key    = "ssh-ed25519 AAAA... ansible@mgmt-bastion"

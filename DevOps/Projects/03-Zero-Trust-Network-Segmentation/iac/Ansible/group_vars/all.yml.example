@@ -1,0 +1,10 @@
+# Copy to group_vars/all.yml (or encrypt with `ansible-vault encrypt group_vars/all.yml`)
+# Add group_vars/all.yml to .gitignore so passwords are never pushed to GitHub.
+
+db_name: "app_production"
+db_user: "app_service"
+db_password: "<REDACTED_DB_PASSWORD>"
+
+app_subnet_cidr: "10.10.120.0/26"
+db_server_ip: "10.10.110.10"
+nginx_server_name: "corp-app.lab.local"

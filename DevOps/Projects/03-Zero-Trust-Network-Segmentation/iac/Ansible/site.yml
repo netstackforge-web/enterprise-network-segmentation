@@ -1,0 +1,163 @@
+---
+# =====================================================================
+# Play 1: Baseline Security Hardening Across All Enterprise Tiers
+# =====================================================================
+- name: Baseline OS Hardening & Diagnostics
+  hosts: enterprise_servers
+  vars_files:
+    - group_vars/all.yml
+  tasks:
+    - name: Update apt cache and install baseline network/admin utilities
+      apt:
+        update_cache: true
+        name:
+          - netcat-openbsd
+          - curl
+          - ufw
+        state: present
+
+    - name: Harden SSH daemon (disable root login & password authentication)
+      lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+        state: present
+      loop:
+        - { regexp: '^#?PermitRootLogin', line: 'PermitRootLogin no' }
+        - { regexp: '^#?PasswordAuthentication', line: 'PasswordAuthentication no' }
+      notify: Restart SSH
+
+  handlers:
+    - name: Restart SSH
+      service:
+        name: ssh
+        state: restarted
+
+# =====================================================================
+# Play 2: Configure PostgreSQL Database Tier (VLAN 110 - PROD-DATA)
+# =====================================================================
+- name: Deploy & Harden PostgreSQL Server
+  hosts: db_tier
+  vars_files:
+    - group_vars/all.yml
+  tasks:
+    - name: Install PostgreSQL and Python psycopg2 driver
+      apt:
+        name:
+          - postgresql
+          - postgresql-contrib
+          - python3-psycopg2
+        state: present
+
+    - name: Detect installed PostgreSQL version directory
+      find:
+        paths: /etc/postgresql
+        file_type: directory
+        recurse: false
+      register: pg_version_dir
+
+    - name: Set PostgreSQL config path fact
+      set_fact:
+        pg_conf_dir: "{{ (pg_version_dir.files | first).path }}/main"
+
+    - name: Configure PostgreSQL to listen on VLAN 110 interface
+      lineinfile:
+        path: "{{ pg_conf_dir }}/postgresql.conf"
+        regexp: "^#?listen_addresses\\s*="
+        line: "listen_addresses = 'localhost,{{ ansible_host }}'"
+      notify: Restart PostgreSQL
+
+    - name: Restrict client authentication in pg_hba.conf strictly to PROD-APPS (VLAN 120)
+      blockinfile:
+        path: "{{ pg_conf_dir }}/pg_hba.conf"
+        marker: "# {mark} ANSIBLE MANAGED - ZERO TRUST VLAN 120 ACCESS"
+        block: |
+          host    {{ db_name }}    {{ db_user }}    {{ app_subnet_cidr }}    scram-sha-256
+      notify: Restart PostgreSQL
+
+    - name: Ensure PostgreSQL service is started and enabled on boot
+      service:
+        name: postgresql
+        state: started
+        enabled: true
+
+    - name: Create application database
+      become_user: postgres
+      postgresql_db:
+        name: "{{ db_name }}"
+        state: present
+
+    - name: Create dedicated least-privilege application database user
+      become_user: postgres
+      postgresql_user:
+        db: "{{ db_name }}"
+        name: "{{ db_user }}"
+        password: "{{ db_password }}"
+        priv: "ALL"
+        state: present
+
+  handlers:
+    - name: Restart PostgreSQL
+      service:
+        name: postgresql
+        state: restarted
+
+# =====================================================================
+# Play 3: Configure Nginx Reverse Proxy Tier (VLAN 120 - PROD-APPS)
+# =====================================================================
+- name: Deploy & Harden Nginx Reverse Proxy
+  hosts: web_tier
+  vars_files:
+    - group_vars/all.yml
+  tasks:
+    - name: Install Nginx web server
+      apt:
+        name: nginx
+        state: present
+
+    - name: Deploy hardened Nginx reverse proxy virtual host config
+      copy:
+        dest: /etc/nginx/sites-available/enterprise-app.conf
+        mode: "0644"
+        content: |
+          server {
+              listen 80;
+              server_name {{ nginx_server_name }} _;
+
+              # Security headers
+              server_tokens off;
+              add_header X-Frame-Options "SAMEORIGIN" always;
+              add_header X-Content-Type-Options "nosniff" always;
+
+              # Health & architecture status endpoint
+              location / {
+                  default_type application/json;
+                  return 200 '{"status":"healthy","tier":"PROD-APPS (VLAN 120)","db_target":"{{ db_server_ip }}:5432"}';
+              }
+          }
+      notify: Reload Nginx
+
+    - name: Enable enterprise-app site and disable default Nginx site
+      file:
+        src: /etc/nginx/sites-available/enterprise-app.conf
+        dest: /etc/nginx/sites-enabled/enterprise-app.conf
+        state: link
+      notify: Reload Nginx
+
+    - name: Remove default Nginx welcome site
+      file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Reload Nginx
+
+    - name: Ensure Nginx service is started and enabled on boot
+      service:
+        name: nginx
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Reload Nginx
+      service:
+        name: nginx
+        state: reloaded

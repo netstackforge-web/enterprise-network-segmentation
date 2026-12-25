@@ -1,0 +1,8 @@
+
+
+db_name: "app_production"
+db_user: "app_service"
+db_password: "SQL_sp.se020260!"
+app_subnet_cidr: "10.10.120.0/26"
+db_server_ip: "10.10.110.10"
+nginx_server_name: "corp-app.lab.local"
